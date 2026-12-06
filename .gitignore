@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Environment variables (preserve safe example file)
+.env
+**/.env
+.env.*
+**/.env.*
+!.env.example
+
+# Sensitive runtime user data, uploads, and local backups
+server/data/
+server/data/**
+server/uploads/
+server/uploads/**
+backups/
+backups/**
+
+# Build outputs & caches
+dist/
+**/dist/
+.vite/
+**/.vite/
+coverage/
+
+# OS, editor, logs & temporary files
+.DS_Store
+Thumbs.db
+tmp/
+*.tmp
+*.bak
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

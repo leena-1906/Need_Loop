@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" data-accent="indigo">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='45' fill='%23101126' stroke='%234F46E5' stroke-width='6'/><path d='M30 50 C30 35, 45 35, 50 50 C55 65, 70 65, 70 50 C70 35, 55 35, 50 50 C45 65, 30 65, 30 50' fill='none' stroke='%23818CF8' stroke-width='7' stroke-linecap='round'/><circle cx='50' cy='50' r='6' fill='%23ffffff'/></svg>" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NeedLoop — The Temporary Need Exchange</title>
+    <meta name="description" content="Need something? Don't buy it. Loop it. An academic research platform for temporary peer-to-peer item borrowing." />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('needloop_theme_prefs');
+          var prefs = raw ? JSON.parse(raw) : null;
+          var mode = prefs && (prefs.mode === 'light' || prefs.mode === 'dark' || prefs.mode === 'system') ? prefs.mode : 'system';
+          var accent = prefs && (prefs.accent === 'indigo' || prefs.accent === 'violet' || prefs.accent === 'blue') ? prefs.accent : 'indigo';
+          var systemDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var isDark = mode === 'dark' || (mode === 'system' && systemDark);
+          document.documentElement.classList.toggle('dark', isDark);
+          document.documentElement.setAttribute('data-accent', accent);
+          document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Space+Grotesk:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  </head>
+  <body class="bg-th-canvas text-th-text font-sans antialiased min-h-screen overflow-x-hidden">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

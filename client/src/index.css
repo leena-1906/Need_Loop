@@ -1,0 +1,171 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Light Mode Default Surface & Typography Variables */
+:root {
+  --nl-canvas: 248 250 252;          /* #F8FAFC */
+  --nl-surface: 255 255 255;         /* #FFFFFF */
+  --nl-elevated: 241 245 249;        /* #F1F5F9 */
+  --nl-subtle: 226 232 240;          /* #E2E8F0 */
+  --nl-border: 226 232 240;          /* #E2E8F0 */
+  --nl-border-strong: 203 213 225;   /* #CBD5E1 */
+  --nl-text: 15 23 42;               /* #0F172A */
+  --nl-text-secondary: 71 85 105;    /* #475569 */
+  --nl-text-muted: 100 116 139;      /* #64748B */
+
+  --nl-shadow-card: 0 1px 3px 0 rgba(15, 23, 42, 0.06), 0 1px 2px -1px rgba(15, 23, 42, 0.04);
+  --nl-shadow-card-hover: 0 12px 28px -8px rgba(15, 23, 42, 0.12), 0 4px 10px -4px rgba(15, 23, 42, 0.06);
+  --nl-shadow-nav: 0 1px 2px 0 rgba(15, 23, 42, 0.05);
+
+  /* Default Accent: Indigo */
+  --nl-accent: 79 70 229;            /* #4F46E5 */
+  --nl-accent-hover: 67 56 202;      /* #4338CA */
+  --nl-accent-soft: 238 242 255;     /* #EEF2FF */
+  --nl-accent-text: 67 56 202;       /* #4338CA */
+  --nl-accent-border: 199 210 254;   /* #C7D2FE */
+  --nl-accent-secondary: 124 58 237; /* #7C3AED */
+}
+
+/* Dark Mode Surface & Typography Variables */
+html.dark {
+  --nl-canvas: 16 17 38;             /* #101126 */
+  --nl-surface: 24 24 48;            /* #181830 */
+  --nl-elevated: 36 35 62;           /* #24233E */
+  --nl-subtle: 46 44 78;             /* #2E2C4E */
+  --nl-border: 53 51 88;             /* #353358 */
+  --nl-border-strong: 75 72 122;     /* #4B487A */
+  --nl-text: 248 250 252;            /* #F8FAFC */
+  --nl-text-secondary: 203 213 225;  /* #CBD5E1 */
+  --nl-text-muted: 148 163 184;      /* #94A3B8 */
+
+  --nl-shadow-card: 0 4px 20px -4px rgba(0, 0, 0, 0.45);
+  --nl-shadow-card-hover: 0 14px 30px -8px rgba(0, 0, 0, 0.6);
+  --nl-shadow-nav: 0 2px 10px 0 rgba(0, 0, 0, 0.35);
+
+  --nl-accent: 79 70 229;            /* #4F46E5 (WCAG AA with #fff) */
+  --nl-accent-hover: 99 102 241;     /* #6366F1 */
+  --nl-accent-soft: 37 36 82;        /* #252452 */
+  --nl-accent-text: 165 180 252;     /* #A5B4FC */
+  --nl-accent-border: 79 70 165;     /* #4F46A5 */
+  --nl-accent-secondary: 124 58 237; /* #7C3AED */
+}
+
+/* Accent Color Presets */
+html[data-accent="indigo"] {
+  --nl-accent: 79 70 229;
+  --nl-accent-hover: 67 56 202;
+  --nl-accent-soft: 238 242 255;
+  --nl-accent-text: 67 56 202;
+  --nl-accent-border: 199 210 254;
+  --nl-accent-secondary: 124 58 237;
+}
+html.dark[data-accent="indigo"] {
+  --nl-accent: 79 70 229;
+  --nl-accent-hover: 99 102 241;
+  --nl-accent-soft: 37 36 82;
+  --nl-accent-text: 165 180 252;
+  --nl-accent-border: 79 70 165;
+  --nl-accent-secondary: 124 58 237;
+}
+
+html[data-accent="violet"] {
+  --nl-accent: 124 58 237;
+  --nl-accent-hover: 109 40 217;
+  --nl-accent-soft: 245 243 255;
+  --nl-accent-text: 109 40 217;
+  --nl-accent-border: 221 214 254;
+  --nl-accent-secondary: 147 51 234;
+}
+html.dark[data-accent="violet"] {
+  --nl-accent: 124 58 237;
+  --nl-accent-hover: 139 92 246;
+  --nl-accent-soft: 46 31 86;
+  --nl-accent-text: 196 181 253;
+  --nl-accent-border: 91 55 168;
+  --nl-accent-secondary: 168 85 247;
+}
+
+html[data-accent="blue"] {
+  --nl-accent: 37 99 235;
+  --nl-accent-hover: 29 78 216;
+  --nl-accent-soft: 239 246 255;
+  --nl-accent-text: 29 78 216;
+  --nl-accent-border: 191 219 254;
+  --nl-accent-secondary: 3 105 161;
+}
+html.dark[data-accent="blue"] {
+  --nl-accent: 37 99 235;
+  --nl-accent-hover: 59 130 246;
+  --nl-accent-soft: 26 45 86;
+  --nl-accent-text: 147 197 253;
+  --nl-accent-border: 37 79 148;
+  --nl-accent-secondary: 3 105 161;
+}
+
+@layer base {
+  body {
+    @apply bg-th-canvas text-th-text font-sans antialiased transition-colors duration-200;
+  }
+
+  ::selection {
+    background-color: rgb(var(--nl-accent));
+    color: #ffffff;
+  }
+
+  *:focus-visible {
+    outline: 2px solid rgb(var(--nl-accent));
+    outline-offset: 2px;
+  }
+
+  /* Custom theme-aware scrollbar */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: rgb(var(--nl-canvas));
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgb(var(--nl-border-strong));
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgb(var(--nl-accent));
+  }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-fadeIn {
+  animation: fadeIn 0.3s ease-out forwards;
+}
+
+/* Theme-aware glass surface */
+.glass-panel {
+  background: rgb(var(--nl-surface) / 0.85);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgb(var(--nl-border));
+}
+
+/* Cross-browser hidden scrollbar utility */
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Semantic marketplace card & form utilities */
+.nl-card {
+  @apply bg-th-surface border border-th-border rounded-2xl shadow-card transition-all;
+}
+
+.nl-input {
+  @apply bg-th-surface border border-th-border rounded-xl text-th-text placeholder-th-text-muted focus:outline-none focus:border-th-accent focus:ring-2 focus:ring-th-accent/20 transition-all;
+}

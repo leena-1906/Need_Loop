@@ -1,0 +1,19 @@
+{
+  "name": "needloop",
+  "version": "1.0.0",
+  "description": "NeedLoop - The Temporary Need Exchange. An academic Research Methodology web platform.",
+  "scripts": {
+    "server": "cd server && npm run dev",
+    "client": "cd client && npm run dev",
+    "seed": "cd server && npm run seed",
+    "dev": "concurrently -n \"SERVER,CLIENT\" -c \"magenta,cyan\" \"npm run server\" \"npm run client\"",
+    "build": "cd client && npm run build",
+    "install:all": "npm install && cd server && npm install && cd ../client && npm install"
+  },
+  "keywords": ["needloop", "borrowing", "research-methodology", "circular-economy", "webrtc"],
+  "author": "NeedLoop Research Team",
+  "license": "MIT",
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}
