@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import { io, Socket } from 'socket.io-client';
 import { useAuth } from './AuthContext';
 import { api } from '../services/api';
+import { getSocketUrl } from '../utils/media';
 import { Message, NotificationItem } from '../types';
 
 interface SocketContextType {
@@ -65,7 +66,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return;
     }
 
-    const activeSocket = io('/', {
+    const activeSocket = io(getSocketUrl(), {
       auth: { token },
       transports: ['websocket', 'polling'],
       reconnectionAttempts: 10,

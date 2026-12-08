@@ -1,4 +1,6 @@
-const BASE_URL = '/api';
+import { getApiBaseUrl } from '../utils/media';
+
+const BASE_URL = getApiBaseUrl();
 
 export class ApiError extends Error {
   status: number;

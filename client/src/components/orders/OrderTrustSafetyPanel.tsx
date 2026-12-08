@@ -9,6 +9,7 @@ import {
   Upload
 } from 'lucide-react';
 import { api } from '../../services/api';
+import { resolveMediaUrl } from '../../utils/media';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { BorrowRequest, DisputeItem, Review } from '../../types';
@@ -362,7 +363,7 @@ export const OrderTrustSafetyPanel: React.FC<OrderTrustSafetyPanelProps> = ({
                     {beforePhotos.map((p, idx) => (
                       <div key={idx} className="space-y-0.5">
                         <img
-                          src={p.url}
+                          src={resolveMediaUrl(p.url)}
                           alt="Before condition"
                           className="w-full h-16 object-cover rounded-lg border border-th-border"
                         />
@@ -406,7 +407,7 @@ export const OrderTrustSafetyPanel: React.FC<OrderTrustSafetyPanelProps> = ({
                     {afterPhotos.map((p, idx) => (
                       <div key={idx} className="space-y-0.5">
                         <img
-                          src={p.url}
+                          src={resolveMediaUrl(p.url)}
                           alt="Return condition"
                           className="w-full h-16 object-cover rounded-lg border border-th-border"
                         />
@@ -523,7 +524,7 @@ export const OrderTrustSafetyPanel: React.FC<OrderTrustSafetyPanelProps> = ({
                   {dispute.evidencePhotos.map((url, idx) => (
                     <img
                       key={idx}
-                      src={url}
+                      src={resolveMediaUrl(url)}
                       alt="Dispute evidence"
                       className="w-16 h-16 object-cover rounded-lg border border-th-border"
                     />

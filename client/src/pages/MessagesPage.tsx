@@ -12,6 +12,7 @@ import {
   X
 } from 'lucide-react';
 import { api } from '../services/api';
+import { resolveMediaUrl } from '../utils/media';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { useCall } from '../context/CallContext';
@@ -513,7 +514,7 @@ export const MessagesPage: React.FC = () => {
               <div className="px-4 py-2.5 bg-th-elevated/80 border-b border-th-border flex items-center justify-between text-xs">
                 <div className="flex items-center gap-2.5">
                   <img
-                    src={activeConversation.itemContext.image}
+                    src={resolveMediaUrl(activeConversation.itemContext.image)}
                     alt=""
                     className="w-8 h-8 rounded-lg object-cover border border-th-border"
                   />
@@ -562,7 +563,7 @@ export const MessagesPage: React.FC = () => {
                       >
                         {msg.imageUrl && (
                           <img
-                            src={msg.imageUrl}
+                            src={resolveMediaUrl(msg.imageUrl)}
                             alt="Attachment"
                             className="rounded-xl mb-2 max-h-60 w-auto object-cover border border-th-border"
                           />

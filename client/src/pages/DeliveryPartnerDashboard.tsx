@@ -15,6 +15,7 @@ import {
   Palette
 } from 'lucide-react';
 import { api } from '../services/api';
+import { resolveMediaUrl } from '../utils/media';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { useToast } from '../context/ToastContext';
@@ -309,7 +310,7 @@ export const DeliveryPartnerDashboard: React.FC = () => {
                   <div className="flex items-start gap-4">
                     {activeOrder.itemImage ? (
                       <img
-                        src={activeOrder.itemImage}
+                        src={resolveMediaUrl(activeOrder.itemImage)}
                         alt={activeOrder.itemTitle}
                         className="w-16 h-16 rounded-2xl object-cover border border-th-border shrink-0"
                       />
@@ -429,7 +430,7 @@ export const DeliveryPartnerDashboard: React.FC = () => {
                     <div className="flex items-start gap-4">
                       {order.itemImage ? (
                         <img
-                          src={order.itemImage}
+                          src={resolveMediaUrl(order.itemImage)}
                           alt={order.itemTitle}
                           className="w-16 h-16 rounded-2xl object-cover border border-th-border shrink-0"
                         />
@@ -555,7 +556,7 @@ export const DeliveryPartnerDashboard: React.FC = () => {
                 <div className="flex items-start gap-3">
                   {order.itemImage ? (
                     <img
-                      src={order.itemImage}
+                      src={resolveMediaUrl(order.itemImage)}
                       alt={order.itemTitle}
                       className="w-14 h-14 rounded-2xl object-cover border border-th-border shrink-0"
                     />

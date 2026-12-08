@@ -188,6 +188,9 @@ router.post('/register', async (req, res) => {
       message: 'Delivery Partner account created.'
     });
   } catch (err) {
+    if (err?.code === 11000) {
+      return res.status(400).json({ error: 'A Delivery Partner account with this email already exists.' });
+    }
     return sendServerError(res, 'delivery:register', err, 'Delivery Partner registration failed.');
   }
 });
@@ -338,12 +341,30 @@ router.post('/orders/:id/accept', authMiddleware, requireRole(['delivery_partner
         }
       ];
 
-      const updated = await models.BorrowRequest.findByIdAndUpdate(targetOrder._id, {
-        deliveryPartner: partnerInfo,
-        status: 'Delivery Partner Assigned',
-        statusKey: 'delivery_assigned',
-        timeline: updatedTimeline
-      });
+      const updated = await models.BorrowRequest.findOneAndUpdate(
+        {
+          _id: targetOrder._id,
+          status: 'Confirmed',
+          $or: [
+            { 'deliveryPartner.partnerId': { $exists: false } },
+            { 'deliveryPartner.partnerId': null },
+            { 'deliveryPartner.partnerId': '' }
+          ]
+        },
+        {
+          deliveryPartner: partnerInfo,
+          status: 'Delivery Partner Assigned',
+          statusKey: 'delivery_assigned',
+          timeline: updatedTimeline
+        }
+      );
+
+      if (!updated) {
+        return {
+          status: 409,
+          body: { error: 'This delivery order is no longer available.' }
+        };
+      }
 
       return { status: 200, updated, partnerInfo };
     });
@@ -378,6 +399,11 @@ router.post('/orders/:id/accept', authMiddleware, requireRole(['delivery_partner
       message: `Delivery accepted for "${updated.itemTitle}".`
     });
   } catch (err) {
+    if (err?.code === 11000) {
+      return res.status(409).json({
+        error: 'You already have an active delivery or another rider accepted this order simultaneously.'
+      });
+    }
     return sendServerError(res, 'delivery:orders:accept', err, 'Failed to accept delivery order.');
   }
 });
@@ -520,12 +546,27 @@ router.patch('/orders/:id/status', authMiddleware, requireRole(['delivery_partne
       ];
       updateFields.timeline = updatedTimeline;
 
-      const updated = await models.BorrowRequest.findByIdAndUpdate(order._id, updateFields);
+      const updated = await models.BorrowRequest.findOneAndUpdate(
+        {
+          _id: order._id,
+          status: order.status,
+          'deliveryPartner.partnerId': String(req.user._id)
+        },
+        updateFields
+      );
+
+      if (!updated) {
+        return {
+          status: 409,
+          body: { error: 'Order state changed concurrently. Please refresh and retry.' }
+        };
+      }
 
       if (status === 'Delivered') {
-        await models.DeliveryAccount.findByIdAndUpdate(req.user._id, {
-          completedDeliveries: (req.user.completedDeliveries || 0) + 1
-        });
+        await models.DeliveryAccount.updateOne(
+          { _id: req.user._id },
+          { $inc: { completedDeliveries: 1 } }
+        );
       }
 
       return { status: 200, order, updated };

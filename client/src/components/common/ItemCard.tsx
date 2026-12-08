@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Item } from '../../types';
 import { VerificationBadge } from './VerificationBadge';
+import { resolveMediaUrl } from '../../utils/media';
 
 interface ItemCardProps {
   item: Item;
@@ -18,7 +19,7 @@ interface ItemCardProps {
 }
 
 export const ItemCard: React.FC<ItemCardProps> = ({ item, featured = false }) => {
-  const primaryImage = item.images && item.images.length > 0 ? item.images[0] : '';
+  const primaryImage = item.images && item.images.length > 0 ? resolveMediaUrl(item.images[0]) : '';
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [imgStatus, setImgStatus] = useState<'loading' | 'loaded' | 'error'>(
     primaryImage ? 'loading' : 'error'

@@ -97,6 +97,48 @@ function hasDateConflict(startA, endA, startB, endB) {
   return Math.max(a1, b1) < Math.min(a2, b2);
 }
 
+// Shared idempotent Checkout ledger helper with compensating BorrowRequest rollback on ledger write failure
+async function findCompletedCheckoutLedger(orderId, paymentStage) {
+  return models.Checkout.findOne({
+    orderId,
+    paymentStage,
+    status: { $in: ['paid', 'settled'] }
+  });
+}
+
+async function createCheckoutLedgerIdempotent(ledgerPayload) {
+  const existing = await findCompletedCheckoutLedger(ledgerPayload.orderId, ledgerPayload.paymentStage);
+  if (existing) {
+    return { ledger: existing, created: false };
+  }
+  try {
+    const ledger = await models.Checkout.create(ledgerPayload);
+    return { ledger, created: true };
+  } catch (err) {
+    if (err?.code === 11000) {
+      const concurrent = await findCompletedCheckoutLedger(ledgerPayload.orderId, ledgerPayload.paymentStage);
+      return { ledger: concurrent, created: false };
+    }
+    throw err;
+  }
+}
+
+async function recordCheckoutOrRollback({ orderId, ledgerPayload, rollbackFilter, rollbackUpdate }) {
+  try {
+    return await createCheckoutLedgerIdempotent(ledgerPayload);
+  } catch (ledgerErr) {
+    try {
+      await models.BorrowRequest.findOneAndUpdate(rollbackFilter, rollbackUpdate);
+    } catch (rollbackErr) {
+      console.error(
+        `[requests:compensating-rollback:${ledgerPayload.paymentStage}]`,
+        rollbackErr?.message || rollbackErr
+      );
+    }
+    throw ledgerErr;
+  }
+}
+
 // Compute overdue status & configurable late return charges (never invents fees or grace periods)
 export function calculateLateReturnSummary(order, referenceTime = new Date()) {
   const endMs = order?.endDate ? new Date(order.endDate).getTime() : NaN;
@@ -462,11 +504,24 @@ router.patch('/:id/accept', authMiddleware, requireRole(STANDARD_USER_ROLES), as
         { status: 'Awaiting Demo Payment', timestamp: now, note: 'Renter can now complete simulated checkout.' }
       ];
 
-      const updated = await models.BorrowRequest.findByIdAndUpdate(request._id, {
-        status: 'Awaiting Demo Payment',
-        statusKey: 'awaiting_payment',
-        timeline: updatedTimeline
-      });
+      const updated = await models.BorrowRequest.findOneAndUpdate(
+        {
+          _id: request._id,
+          status: { $in: ['Request Pending', 'pending'] }
+        },
+        {
+          status: 'Awaiting Demo Payment',
+          statusKey: 'awaiting_payment',
+          timeline: updatedTimeline
+        }
+      );
+
+      if (!updated) {
+        return {
+          status: 409,
+          body: { error: 'This rental request was updated concurrently and is no longer pending.' }
+        };
+      }
 
       return { status: 200, request, updated };
     });
@@ -522,11 +577,24 @@ router.patch('/:id/reject', authMiddleware, requireRole(STANDARD_USER_ROLES), as
         { status: 'Rejected', timestamp: now, note: reason || 'Owner declined request.' }
       ];
 
-      const updated = await models.BorrowRequest.findByIdAndUpdate(request._id, {
-        status: 'Rejected',
-        statusKey: 'rejected',
-        timeline: updatedTimeline
-      });
+      const updated = await models.BorrowRequest.findOneAndUpdate(
+        {
+          _id: request._id,
+          status: { $in: rejectableStatuses }
+        },
+        {
+          status: 'Rejected',
+          statusKey: 'rejected',
+          timeline: updatedTimeline
+        }
+      );
+
+      if (!updated) {
+        return {
+          status: 409,
+          body: { error: 'This rental request was updated concurrently and can no longer be rejected.' }
+        };
+      }
 
       return { status: 200, request, updated };
     });
@@ -574,6 +642,33 @@ router.post('/:id/simulate-checkout', authMiddleware, requireRole(STANDARD_USER_
       }
 
       if (request.depositStatus === 'locked' || request.depositStatus === 'released') {
+        if (action === 'success' && request.depositStatus === 'locked' && request.paymentDetails?.transactionId) {
+          const existingLedger = await findCompletedCheckoutLedger(request._id, 'security_deposit');
+          if (!existingLedger) {
+            await createCheckoutLedgerIdempotent({
+              orderId: request._id,
+              customerId: req.user._id,
+              paymentStage: 'security_deposit',
+              amount: Number(request.paymentDetails.amount ?? depositDue) || 0,
+              rentalFee: 0,
+              depositAmount: Number(request.paymentDetails.amount ?? depositDue) || 0,
+              deliveryFee: 0,
+              transactionId: request.paymentDetails.transactionId,
+              status: 'paid',
+              method: 'Simulated Deposit Lock (Demo Mode - Recovered Ledger)'
+            });
+            return {
+              status: 200,
+              body: {
+                success: true,
+                recoveredLedger: true,
+                transactionId: request.paymentDetails.transactionId,
+                request: sanitizeRenterRequestView(request),
+                message: `Deposit of ₹${request.depositAmount || 0} already locked; ledger entry reconciled.`
+              }
+            };
+          }
+        }
         return {
           status: 409,
           body: { error: 'Security deposit has already been locked for this rental.' }
@@ -621,11 +716,24 @@ router.post('/:id/simulate-checkout', authMiddleware, requireRole(STANDARD_USER_
           ...(request.timeline || []),
           { status: 'Cancelled', timestamp: now, note: 'Renter cancelled order before deposit confirmation.' }
         ];
-        const updated = await models.BorrowRequest.findByIdAndUpdate(request._id, {
-          status: 'Cancelled',
-          statusKey: 'cancelled',
-          timeline: updatedTimeline
-        });
+        const updated = await models.BorrowRequest.findOneAndUpdate(
+          {
+            _id: request._id,
+            status: { $in: ['Awaiting Demo Payment', 'Provider Accepted'] },
+            depositStatus: { $nin: ['locked', 'released'] }
+          },
+          {
+            status: 'Cancelled',
+            statusKey: 'cancelled',
+            timeline: updatedTimeline
+          }
+        );
+        if (!updated) {
+          return {
+            status: 409,
+            body: { error: 'Order state changed concurrently and could not be cancelled.' }
+          };
+        }
         return { status: 200, body: { success: true, request: updated, message: 'Order cancelled.' } };
       }
 
@@ -663,19 +771,6 @@ router.post('/:id/simulate-checkout', authMiddleware, requireRole(STANDARD_USER_
       const deliveryOtp = generateSecureOtp();
       const returnOtp = generateSecureOtp(deliveryOtp);
 
-      await models.Checkout.create({
-        orderId: request._id,
-        customerId: req.user._id,
-        paymentStage: 'security_deposit',
-        amount: depositDue,
-        rentalFee: 0,
-        depositAmount: depositDue,
-        deliveryFee: 0,
-        transactionId,
-        status: 'paid',
-        method: 'Simulated Deposit Lock (Demo Mode - No Real Payment Gateway)'
-      });
-
       const updatedTimeline = [
         ...(request.timeline || []),
         {
@@ -690,27 +785,78 @@ router.post('/:id/simulate-checkout', authMiddleware, requireRole(STANDARD_USER_
         }
       ];
 
-      const updated = await models.BorrowRequest.findByIdAndUpdate(request._id, {
-        status: 'Confirmed',
-        statusKey: 'confirmed',
-        paymentStatus: 'deposit_locked',
-        depositStatus: 'locked',
-        depositLockedAt: now,
-        rentalPaymentStatus: 'pending',
-        returnStatus: 'none',
-        deliveryOtp,
-        deliveryOtpVerified: false,
-        returnOtp,
-        returnOtpVerified: false,
-        returnOwnerOtpVerified: false,
-        paymentDetails: {
-          transactionId,
-          paidAt: now,
-          amount: depositDue,
-          method: 'Simulated Deposit Lock (Demo Mode)'
+      const updated = await models.BorrowRequest.findOneAndUpdate(
+        {
+          _id: request._id,
+          status: { $in: ['Awaiting Demo Payment', 'Provider Accepted'] },
+          depositStatus: { $nin: ['locked', 'released'] }
         },
-        depositRefundStatus: 'held',
-        timeline: updatedTimeline
+        {
+          status: 'Confirmed',
+          statusKey: 'confirmed',
+          paymentStatus: 'deposit_locked',
+          depositStatus: 'locked',
+          depositLockedAt: now,
+          rentalPaymentStatus: 'pending',
+          returnStatus: 'none',
+          deliveryOtp,
+          deliveryOtpVerified: false,
+          returnOtp,
+          returnOtpVerified: false,
+          returnOwnerOtpVerified: false,
+          paymentDetails: {
+            transactionId,
+            paidAt: now,
+            amount: depositDue,
+            method: 'Simulated Deposit Lock (Demo Mode)'
+          },
+          depositRefundStatus: 'held',
+          timeline: updatedTimeline
+        }
+      );
+
+      if (!updated) {
+        return {
+          status: 409,
+          body: { error: 'Security deposit has already been locked or order state changed.' }
+        };
+      }
+
+      await recordCheckoutOrRollback({
+        orderId: request._id,
+        ledgerPayload: {
+          orderId: request._id,
+          customerId: req.user._id,
+          paymentStage: 'security_deposit',
+          amount: depositDue,
+          rentalFee: 0,
+          depositAmount: depositDue,
+          deliveryFee: 0,
+          transactionId,
+          status: 'paid',
+          method: 'Simulated Deposit Lock (Demo Mode - No Real Payment Gateway)'
+        },
+        rollbackFilter: {
+          _id: request._id,
+          'paymentDetails.transactionId': transactionId
+        },
+        rollbackUpdate: {
+          status: request.status,
+          statusKey: request.statusKey || 'awaiting_payment',
+          paymentStatus: request.paymentStatus || 'unpaid',
+          depositStatus: request.depositStatus || 'pending',
+          depositLockedAt: request.depositLockedAt ?? null,
+          rentalPaymentStatus: request.rentalPaymentStatus || 'pending',
+          returnStatus: request.returnStatus || 'none',
+          deliveryOtp: request.deliveryOtp ?? null,
+          deliveryOtpVerified: Boolean(request.deliveryOtpVerified),
+          returnOtp: request.returnOtp ?? null,
+          returnOtpVerified: Boolean(request.returnOtpVerified),
+          returnOwnerOtpVerified: Boolean(request.returnOwnerOtpVerified),
+          paymentDetails: request.paymentDetails ?? null,
+          depositRefundStatus: request.depositRefundStatus ?? null,
+          timeline: request.timeline || []
+        }
       });
 
       return {
@@ -792,17 +938,30 @@ router.patch('/:id/request-return', authMiddleware, requireRole(STANDARD_USER_RO
         }
       ];
 
-      const updated = await models.BorrowRequest.findByIdAndUpdate(request._id, {
-        status: 'Return Requested',
-        statusKey: 'return_requested',
-        returnStatus: 'requested',
-        returnRequestedAt: now,
-        returnOtp,
-        returnOtpVerified: false,
-        returnOwnerOtp,
-        returnOwnerOtpVerified: false,
-        timeline: updatedTimeline
-      });
+      const updated = await models.BorrowRequest.findOneAndUpdate(
+        {
+          _id: request._id,
+          status: { $in: ['Delivered', 'active'] }
+        },
+        {
+          status: 'Return Requested',
+          statusKey: 'return_requested',
+          returnStatus: 'requested',
+          returnRequestedAt: now,
+          returnOtp,
+          returnOtpVerified: false,
+          returnOwnerOtp,
+          returnOwnerOtpVerified: false,
+          timeline: updatedTimeline
+        }
+      );
+
+      if (!updated) {
+        return {
+          status: 409,
+          body: { error: 'Order state changed concurrently and could not initiate return.' }
+        };
+      }
 
       return { status: 200, request, updated, hasAssignedRider };
     });
@@ -906,14 +1065,28 @@ router.patch('/:id/confirm-return', authMiddleware, requireRole(STANDARD_USER_RO
         }
       ];
 
-      const updated = await models.BorrowRequest.findByIdAndUpdate(request._id, {
-        status: 'Return Confirmed',
-        statusKey: 'return_confirmed',
-        returnStatus: 'confirmed',
-        confirmedReturnedAt: now,
-        returnConfirmedBy: req.user._id,
-        timeline: updatedTimeline
-      });
+      const updated = await models.BorrowRequest.findOneAndUpdate(
+        {
+          _id: request._id,
+          returnStatus: { $ne: 'confirmed' },
+          status: { $in: hasAssignedRider ? ['Returned'] : ['Return Requested', 'Returned'] }
+        },
+        {
+          status: 'Return Confirmed',
+          statusKey: 'return_confirmed',
+          returnStatus: 'confirmed',
+          confirmedReturnedAt: now,
+          returnConfirmedBy: req.user._id,
+          timeline: updatedTimeline
+        }
+      );
+
+      if (!updated) {
+        return {
+          status: 409,
+          body: { error: 'Return has already been confirmed or order state changed concurrently.' }
+        };
+      }
 
       return { status: 200, updated, request };
     });
@@ -962,6 +1135,38 @@ router.post('/:id/pay-rent', authMiddleware, requireRole(STANDARD_USER_ROLES), a
       }
 
       if (request.rentalPaymentStatus === 'completed') {
+        if (action === 'success' && request.rentalPaymentDetails?.transactionId) {
+          const existingLedger = await findCompletedCheckoutLedger(request._id, 'rental_charges');
+          if (!existingLedger) {
+            const recAmount = Number(request.rentalPaymentDetails.amount) || ((Number(request.rentalFee) || 0) + (Number(request.deliveryFee) || 0) + (Number(request.lateFeePaid) || 0));
+            const recLate = Number(request.rentalPaymentDetails.lateFeePaid ?? request.lateFeePaid) || 0;
+            await createCheckoutLedgerIdempotent({
+              orderId: request._id,
+              customerId: req.user._id,
+              paymentStage: 'rental_charges',
+              amount: recAmount,
+              rentalFee: Number(request.rentalFee) || 0,
+              depositAmount: 0,
+              deliveryFee: Number(request.deliveryFee) || 0,
+              lateFee: recLate,
+              transactionId: request.rentalPaymentDetails.transactionId,
+              status: 'paid',
+              method: 'Simulated Return-Time Rental Payment (Demo Mode - Recovered Ledger)'
+            });
+            return {
+              status: 200,
+              body: {
+                success: true,
+                recoveredLedger: true,
+                transactionId: request.rentalPaymentDetails.transactionId,
+                amount: recAmount,
+                lateFeePaid: recLate,
+                request: sanitizeRenterRequestView(request),
+                message: `Rental payment of ₹${recAmount} already recorded; ledger entry reconciled.`
+              }
+            };
+          }
+        }
         return {
           status: 409,
           body: { error: 'Rental payment has already been completed for this order.' }
@@ -1016,20 +1221,6 @@ router.post('/:id/pay-rent', authMiddleware, requireRole(STANDARD_USER_ROLES), a
 
       const transactionId = `DEMO-RENT-${crypto.randomInt(100000, 1000000)}`;
 
-      await models.Checkout.create({
-        orderId: request._id,
-        customerId: req.user._id,
-        paymentStage: 'rental_charges',
-        amount: totalDue,
-        rentalFee: Number(request.rentalFee) || 0,
-        depositAmount: 0,
-        deliveryFee: Number(request.deliveryFee) || 0,
-        lateFee: lateFeeDue,
-        transactionId,
-        status: 'paid',
-        method: 'Simulated Return-Time Rental Payment (Demo Mode - No Real Payment Gateway)'
-      });
-
       const updatedTimeline = [
         ...(request.timeline || []),
         {
@@ -1042,20 +1233,64 @@ router.post('/:id/pay-rent', authMiddleware, requireRole(STANDARD_USER_ROLES), a
         }
       ];
 
-      const updated = await models.BorrowRequest.findByIdAndUpdate(request._id, {
-        rentalPaymentStatus: 'completed',
-        paymentStatus: 'paid',
-        rentalPaidAt: now,
-        lateFeePaid: lateFeeDue,
-        rentalPaymentDetails: {
-          transactionId,
-          paidAt: now,
-          amount: totalDue,
-          baseRentalDue,
-          lateFeePaid: lateFeeDue,
-          method: 'Simulated Return-Time Rental Payment (Demo Mode)'
+      const updated = await models.BorrowRequest.findOneAndUpdate(
+        {
+          _id: request._id,
+          returnStatus: 'confirmed',
+          status: { $in: ['Return Confirmed', 'Deposit Refund Pending'] },
+          rentalPaymentStatus: { $ne: 'completed' }
         },
-        timeline: updatedTimeline
+        {
+          rentalPaymentStatus: 'completed',
+          paymentStatus: 'paid',
+          rentalPaidAt: now,
+          lateFeePaid: lateFeeDue,
+          rentalPaymentDetails: {
+            transactionId,
+            paidAt: now,
+            amount: totalDue,
+            baseRentalDue,
+            lateFeePaid: lateFeeDue,
+            method: 'Simulated Return-Time Rental Payment (Demo Mode)'
+          },
+          timeline: updatedTimeline
+        }
+      );
+
+      if (!updated) {
+        return {
+          status: 409,
+          body: { error: 'Rental payment has already been completed or return is not confirmed.' }
+        };
+      }
+
+      await recordCheckoutOrRollback({
+        orderId: request._id,
+        ledgerPayload: {
+          orderId: request._id,
+          customerId: req.user._id,
+          paymentStage: 'rental_charges',
+          amount: totalDue,
+          rentalFee: Number(request.rentalFee) || 0,
+          depositAmount: 0,
+          deliveryFee: Number(request.deliveryFee) || 0,
+          lateFee: lateFeeDue,
+          transactionId,
+          status: 'paid',
+          method: 'Simulated Return-Time Rental Payment (Demo Mode - No Real Payment Gateway)'
+        },
+        rollbackFilter: {
+          _id: request._id,
+          'rentalPaymentDetails.transactionId': transactionId
+        },
+        rollbackUpdate: {
+          rentalPaymentStatus: request.rentalPaymentStatus || 'pending',
+          paymentStatus: request.paymentStatus || 'deposit_locked',
+          rentalPaidAt: request.rentalPaidAt ?? null,
+          lateFeePaid: request.lateFeePaid ?? null,
+          rentalPaymentDetails: request.rentalPaymentDetails ?? null,
+          timeline: request.timeline || []
+        }
       });
 
       return {
@@ -1112,6 +1347,34 @@ router.post('/:id/release-deposit', authMiddleware, requireRole(STANDARD_USER_RO
         request.depositRefundStatus === 'refunded' ||
         request.status === 'Deposit Refunded'
       ) {
+        if (request.depositSettlementDetails?.transactionId) {
+          const existingLedger = await findCompletedCheckoutLedger(request._id, 'deposit_settlement');
+          if (!existingLedger) {
+            const recRefunded = Number(request.depositSettlementDetails.amount ?? request.depositRefundAmount) || 0;
+            const recDeducted = Number(request.depositSettlementDetails.deductionApplied ?? request.depositDeductionAmount) || 0;
+            await createCheckoutLedgerIdempotent({
+              orderId: request._id,
+              customerId: request.borrower,
+              paymentStage: 'deposit_settlement',
+              amount: recRefunded,
+              rentalFee: 0,
+              depositAmount: Number(request.depositAmount) || 0,
+              deductionAmount: recDeducted,
+              deliveryFee: 0,
+              transactionId: request.depositSettlementDetails.transactionId,
+              status: 'settled',
+              method: 'Deposit Settlement (Demo Mode - Recovered Ledger)'
+            });
+            return {
+              status: 200,
+              recoveredLedger: true,
+              updated: request,
+              request,
+              refundedAmount: recRefunded,
+              deductionApplied: recDeducted
+            };
+          }
+        }
         return {
           status: 409,
           body: { error: 'Security deposit has already been released for this order.' }
@@ -1200,23 +1463,6 @@ router.post('/:id/release-deposit', authMiddleware, requireRole(STANDARD_USER_RO
       const now = new Date().toISOString();
       const settlementTxnId = `DEMO-REF-${crypto.randomInt(100000, 1000000)}`;
 
-      await models.Checkout.create({
-        orderId: request._id,
-        customerId: request.borrower,
-        paymentStage: 'deposit_settlement',
-        amount: refundedAmount,
-        rentalFee: 0,
-        depositAmount: depositTotal,
-        deductionAmount: requestedDeduction,
-        deliveryFee: 0,
-        transactionId: settlementTxnId,
-        status: 'settled',
-        method:
-          requestedDeduction > 0
-            ? `Deposit Settlement (₹${refundedAmount} released, ₹${requestedDeduction} agreed deduction - Demo Mode)`
-            : 'Full Security Deposit Release (Demo Mode - No Real Payment Gateway)'
-      });
-
       const updatedTimeline = [
         ...(request.timeline || []),
         {
@@ -1230,17 +1476,80 @@ router.post('/:id/release-deposit', authMiddleware, requireRole(STANDARD_USER_RO
         }
       ];
 
-      const updated = await models.BorrowRequest.findByIdAndUpdate(request._id, {
-        status: 'Deposit Refunded',
-        statusKey: 'deposit_refunded',
-        depositStatus: 'released',
-        depositRefundStatus: requestedDeduction > 0 ? 'deducted' : 'refunded',
-        depositRefundedAt: now,
-        depositReleasedBy: req.user._id,
-        depositRefundAmount: refundedAmount,
-        depositDeductionAmount: requestedDeduction,
-        confirmedReturnedAt: request.confirmedReturnedAt || now,
-        timeline: updatedTimeline
+      const updated = await models.BorrowRequest.findOneAndUpdate(
+        {
+          _id: request._id,
+          returnStatus: 'confirmed',
+          rentalPaymentStatus: 'completed',
+          hasActiveDispute: { $ne: true },
+          depositStatus: { $ne: 'released' },
+          status: { $ne: 'Deposit Refunded' }
+        },
+        {
+          status: 'Deposit Refunded',
+          statusKey: 'deposit_refunded',
+          depositStatus: 'released',
+          depositRefundStatus: requestedDeduction > 0 ? 'deducted' : 'refunded',
+          depositRefundedAt: now,
+          depositReleasedBy: req.user._id,
+          depositRefundAmount: refundedAmount,
+          depositDeductionAmount: requestedDeduction,
+          depositSettlementDetails: {
+            transactionId: settlementTxnId,
+            settledAt: now,
+            amount: refundedAmount,
+            deductionApplied: requestedDeduction,
+            method:
+              requestedDeduction > 0
+                ? `Deposit Settlement (₹${refundedAmount} released, ₹${requestedDeduction} agreed deduction - Demo Mode)`
+                : 'Full Security Deposit Release (Demo Mode)'
+          },
+          confirmedReturnedAt: request.confirmedReturnedAt || now,
+          timeline: updatedTimeline
+        }
+      );
+
+      if (!updated) {
+        return {
+          status: 409,
+          body: { error: 'Security deposit has already been released or settlement preconditions changed.' }
+        };
+      }
+
+      await recordCheckoutOrRollback({
+        orderId: request._id,
+        ledgerPayload: {
+          orderId: request._id,
+          customerId: request.borrower,
+          paymentStage: 'deposit_settlement',
+          amount: refundedAmount,
+          rentalFee: 0,
+          depositAmount: depositTotal,
+          deductionAmount: requestedDeduction,
+          deliveryFee: 0,
+          transactionId: settlementTxnId,
+          status: 'settled',
+          method:
+            requestedDeduction > 0
+              ? `Deposit Settlement (₹${refundedAmount} released, ₹${requestedDeduction} agreed deduction - Demo Mode)`
+              : 'Full Security Deposit Release (Demo Mode - No Real Payment Gateway)'
+        },
+        rollbackFilter: {
+          _id: request._id,
+          'depositSettlementDetails.transactionId': settlementTxnId
+        },
+        rollbackUpdate: {
+          status: request.status,
+          statusKey: request.statusKey || 'return_confirmed',
+          depositStatus: request.depositStatus || 'locked',
+          depositRefundStatus: request.depositRefundStatus || 'held',
+          depositRefundedAt: request.depositRefundedAt ?? null,
+          depositReleasedBy: request.depositReleasedBy ?? null,
+          depositRefundAmount: request.depositRefundAmount ?? null,
+          depositDeductionAmount: request.depositDeductionAmount ?? null,
+          depositSettlementDetails: request.depositSettlementDetails ?? null,
+          timeline: request.timeline || []
+        }
       });
 
       return { status: 200, updated, request, refundedAmount, deductionApplied: requestedDeduction };
@@ -1250,19 +1559,24 @@ router.post('/:id/release-deposit', authMiddleware, requireRole(STANDARD_USER_RO
       return res.status(outcome.status).json(outcome.body);
     }
 
-    await models.Notification.create({
-      recipient: outcome.request.borrower,
-      type: 'deposit_refunded',
-      title: 'Deposit Refund Released!',
-      message: `₹${outcome.refundedAmount} security deposit for "${outcome.request.itemTitle}" has been released.`,
-      link: '/orders',
-      read: false
-    });
+    if (!outcome.recoveredLedger) {
+      await models.Notification.create({
+        recipient: outcome.request.borrower,
+        type: 'deposit_refunded',
+        title: 'Deposit Refund Released!',
+        message: `₹${outcome.refundedAmount} security deposit for "${outcome.request.itemTitle}" has been released.`,
+        link: '/orders',
+        read: false
+      });
+    }
 
     res.json({
       request: sanitizeOwnerRequestView(outcome.updated),
       refundedAmount: outcome.refundedAmount,
-      message: `Deposit refund of ₹${outcome.refundedAmount} released.`
+      ...(outcome.recoveredLedger ? { recoveredLedger: true } : {}),
+      message: outcome.recoveredLedger
+        ? `Deposit refund of ₹${outcome.refundedAmount} already released; settlement ledger reconciled.`
+        : `Deposit refund of ₹${outcome.refundedAmount} released.`
     });
   } catch (err) {
     return sendServerError(res, 'requests:release-deposit', err, 'Failed to release deposit refund.');

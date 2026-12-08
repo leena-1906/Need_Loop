@@ -9,6 +9,7 @@ import {
   MapPin
 } from 'lucide-react';
 import { api } from '../services/api';
+import { resolveMediaUrl } from '../utils/media';
 import { useAuth } from '../context/AuthContext';
 import { Item } from '../types';
 
@@ -290,7 +291,7 @@ export const BorrowRequestPage: React.FC = () => {
         <div className="flex items-center gap-4 p-3.5 rounded-2xl bg-th-elevated/60 border border-th-border">
           {item.images?.[0] && (
             <img
-              src={item.images[0]}
+              src={resolveMediaUrl(item.images[0])}
               alt={item.title}
               className="w-16 h-16 rounded-xl object-cover shrink-0 border border-th-border"
             />

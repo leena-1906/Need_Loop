@@ -19,6 +19,7 @@ import {
   Inbox
 } from 'lucide-react';
 import { api } from '../services/api';
+import { resolveMediaUrl } from '../utils/media';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useConfirm } from '../context/ConfirmDialogContext';
@@ -622,7 +623,7 @@ export const BorrowingDashboard: React.FC<BorrowingDashboardProps> = ({ initialT
                       <div className="flex items-center gap-3">
                         {order.itemImage ? (
                           <img
-                            src={order.itemImage}
+                            src={resolveMediaUrl(order.itemImage)}
                             alt={order.itemTitle}
                             className="w-14 h-14 rounded-xl object-cover shrink-0 border border-th-border"
                           />
@@ -873,7 +874,7 @@ export const BorrowingDashboard: React.FC<BorrowingDashboardProps> = ({ initialT
             ) : (
               <div className="space-y-3">
                 {myItems.map((item) => {
-                  const thumb = item.images && item.images.length > 0 ? item.images[0] : '';
+                  const thumb = item.images && item.images.length > 0 ? resolveMediaUrl(item.images[0]) : '';
                   return (
                     <div
                       key={item._id}
@@ -991,7 +992,7 @@ export const BorrowingDashboard: React.FC<BorrowingDashboardProps> = ({ initialT
                         <div className="flex items-center gap-3">
                           {req.itemImage ? (
                             <img
-                              src={req.itemImage}
+                              src={resolveMediaUrl(req.itemImage)}
                               alt={req.itemTitle}
                               className="w-12 h-12 rounded-xl object-cover shrink-0 border border-th-border"
                             />

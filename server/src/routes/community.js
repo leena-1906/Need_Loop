@@ -217,6 +217,9 @@ router.post('/reviews', authMiddleware, requireRole(STANDARD_USER_ROLES), async 
 
     res.status(201).json({ review: outcome.review, message: 'Review published!' });
   } catch (err) {
+    if (err?.code === 11000) {
+      return res.status(409).json({ error: 'You have already submitted a review for this rental.' });
+    }
     return sendServerError(res, 'community:reviews:create', err, 'Failed to post review.');
   }
 });

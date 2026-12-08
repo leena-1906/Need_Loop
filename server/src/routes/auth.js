@@ -50,6 +50,9 @@ router.post('/register', async (req, res) => {
 
     res.status(201).json({ token, user: safeUser });
   } catch (err) {
+    if (err?.code === 11000) {
+      return res.status(400).json({ error: 'An account with this email already exists.' });
+    }
     return sendServerError(res, 'auth:register', err, 'Registration failed.');
   }
 });

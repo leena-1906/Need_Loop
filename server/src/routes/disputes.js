@@ -222,6 +222,9 @@ router.post('/', authMiddleware, requireRole(STANDARD_USER_ROLES), async (req, r
       message: 'Dispute submitted. The security deposit will remain locked until the dispute is resolved.'
     });
   } catch (err) {
+    if (err?.code === 11000) {
+      return res.status(409).json({ error: 'An unresolved dispute already exists for this rental order.' });
+    }
     return sendServerError(res, 'disputes:create', err, 'Failed to create dispute.');
   }
 });
@@ -340,16 +343,29 @@ router.post('/:id/respond', authMiddleware, requireRole(STANDARD_USER_ROLES), as
         }
       ];
 
-      const updatedDispute = await models.Dispute.findByIdAndUpdate(dispute._id, {
-        status: nextStatus,
-        proposedDeduction: nextProposed,
-        lastProposedBy: nextLastProposedBy,
-        agreedDeduction: nextAgreedDeduction,
-        disagreementCount: nextDisagreementCount,
-        ...(nextStatus === 'Under Review' && !dispute.escalatedAt ? { escalatedAt: now } : {}),
-        responses: updatedResponses,
-        ...(nextStatus === 'Resolved' || nextStatus === 'Rejected' ? { resolvedAt: now } : {})
-      });
+      const updatedDispute = await models.Dispute.findOneAndUpdate(
+        {
+          _id: dispute._id,
+          status: { $in: UNRESOLVED_DISPUTE_STATUSES }
+        },
+        {
+          status: nextStatus,
+          proposedDeduction: nextProposed,
+          lastProposedBy: nextLastProposedBy,
+          agreedDeduction: nextAgreedDeduction,
+          disagreementCount: nextDisagreementCount,
+          ...(nextStatus === 'Under Review' && !dispute.escalatedAt ? { escalatedAt: now } : {}),
+          responses: updatedResponses,
+          ...(nextStatus === 'Resolved' || nextStatus === 'Rejected' ? { resolvedAt: now } : {})
+        }
+      );
+
+      if (!updatedDispute) {
+        return {
+          status: 409,
+          body: { error: 'This dispute was updated concurrently and can no longer be modified.' }
+        };
+      }
 
       await models.BorrowRequest.findByIdAndUpdate(order._id, {
         hasActiveDispute,

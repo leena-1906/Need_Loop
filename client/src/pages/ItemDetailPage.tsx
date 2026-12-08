@@ -21,6 +21,7 @@ import {
   Info
 } from 'lucide-react';
 import { api } from '../services/api';
+import { resolveMediaUrl } from '../utils/media';
 import { useAuth } from '../context/AuthContext';
 import { useLocationContext } from '../context/LocationContext';
 import { useToast } from '../context/ToastContext';
@@ -187,7 +188,7 @@ export const ItemDetailView: React.FC<ItemDetailViewProps> = ({
     setOwnerAvatarError(false);
   }, [item?._id]);
 
-  const images = item?.images || [];
+  const images = (item?.images || []).map((img) => resolveMediaUrl(img)).filter(Boolean);
   const activeImage = images[selectedImageIdx] || images[0] || '';
 
   useEffect(() => {

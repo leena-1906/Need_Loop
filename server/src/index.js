@@ -9,12 +9,17 @@ import multer from 'multer';
 import dotenv from 'dotenv';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
-import mongoose from 'mongoose';
 
-import { initDatabase, isMongoConnected, models } from './db.js';
+import { initDatabase, closeDatabase, getDatabaseHealth, models } from './db.js';
 import { setupSocketIO } from './socket.js';
 import { authMiddleware, getJwtSecret } from './auth.js';
-import { getPublicErrorMessage } from './utils/httpError.js';
+import { getPublicErrorMessage, isProductionEnv, sendServerError } from './utils/httpError.js';
+import {
+  isCloudinaryConfigured,
+  getUploadStorageStatus,
+  uploadBufferToCloudinary,
+  saveBufferLocally
+} from './utils/mediaStorage.js';
 
 // Route imports
 import authRoutes from './routes/auth.js';
@@ -82,20 +87,40 @@ app.use(
   })
 );
 
+function normalizeOrigin(origin) {
+  return typeof origin === 'string' ? origin.trim().replace(/\/+$/, '') : '';
+}
+
 // Explicit CORS configuration
 function parseAllowedOrigins() {
-  const configured = process.env.ALLOWED_ORIGINS || process.env.CLIENT_URL;
-  if (configured && configured.trim()) {
-    const list = configured
-      .split(',')
-      .map(origin => origin.trim())
-      .filter(Boolean);
-    // In local dev, ensure loopback IPv4 alias works alongside localhost if CLIENT_URL is localhost:5173
-    if (list.includes('http://localhost:5173') && !list.includes('http://127.0.0.1:5173')) {
+  const rawParts = [];
+  if (process.env.CLIENT_URL) {
+    rawParts.push(...process.env.CLIENT_URL.split(','));
+  }
+  if (process.env.ALLOWED_ORIGINS) {
+    rawParts.push(...process.env.ALLOWED_ORIGINS.split(','));
+  }
+
+  const list = Array.from(
+    new Set(
+      rawParts
+        .map(normalizeOrigin)
+        .filter((origin) => origin && origin !== '*')
+    )
+  );
+
+  if (list.length > 0) {
+    // In local dev, ensure loopback IPv4 alias works alongside localhost if localhost:5173 is configured
+    if (!isProductionEnv() && list.includes('http://localhost:5173') && !list.includes('http://127.0.0.1:5173')) {
       list.push('http://127.0.0.1:5173');
     }
     return list;
   }
+
+  if (isProductionEnv()) {
+    return [];
+  }
+
   return ['http://localhost:5173', 'http://127.0.0.1:5173'];
 }
 
@@ -146,18 +171,8 @@ app.use(
 // Serve uploads statically
 app.use('/uploads', express.static(UPLOAD_DIR));
 
-// Configure Multer for secure file uploads
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, UPLOAD_DIR);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    const safeExt = ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext) ? ext : '.png';
-    const uniqueName = `${Date.now()}-${Math.round(Math.random() * 1E9)}${safeExt}`;
-    cb(null, uniqueName);
-  }
-});
+// Configure Multer in memory so uploads stream cleanly to Cloudinary or dev local disk after validation
+const storage = multer.memoryStorage();
 
 const upload = multer({
   storage,
@@ -175,9 +190,15 @@ const upload = multer({
   }
 });
 
-// Authenticated file upload endpoint
+// Authenticated file upload endpoint (Cloudinary in cloud/configured envs; local disk fallback only in non-production)
 app.post('/api/upload', uploadRateLimiter, authMiddleware, (req, res) => {
-  upload.single('file')(req, res, (err) => {
+  if (isProductionEnv() && !isCloudinaryConfigured()) {
+    return res.status(503).json({
+      error: 'Persistent image storage is not configured in production.'
+    });
+  }
+
+  upload.single('file')(req, res, async (err) => {
     if (err) {
       if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
         return res.status(400).json({ error: 'File size exceeds the 5MB limit.' });
@@ -187,13 +208,31 @@ app.post('/api/upload', uploadRateLimiter, authMiddleware, (req, res) => {
     if (!req.file) {
       return res.status(400).json({ error: 'No file was uploaded.' });
     }
-    const fileUrl = `/uploads/${req.file.filename}`;
-    return res.json({
-      url: fileUrl,
-      filename: req.file.filename,
-      size: req.file.size,
-      mimetype: req.file.mimetype
-    });
+
+    try {
+      if (isCloudinaryConfigured()) {
+        const uploaded = await uploadBufferToCloudinary(req.file.buffer, {
+          mimetype: req.file.mimetype
+        });
+        return res.json(uploaded);
+      }
+
+      if (isProductionEnv()) {
+        return res.status(503).json({
+          error: 'Persistent image storage is not configured in production.'
+        });
+      }
+
+      const saved = saveBufferLocally(
+        req.file.buffer,
+        req.file.originalname,
+        UPLOAD_DIR,
+        req.file.mimetype
+      );
+      return res.json(saved);
+    } catch (uploadErr) {
+      return sendServerError(res, 'upload:image', uploadErr, 'Failed to store uploaded image.');
+    }
   });
 });
 
@@ -210,12 +249,17 @@ app.use('/api/delivery', deliveryRoutes);
 app.use('/api/disputes', disputeRoutes);
 app.use('/api/users', userRoutes);
 
-// Health check endpoint
+// Health check endpoint (non-sensitive DB & storage status)
 app.get('/api/health', (req, res) => {
-  res.json({
-    status: 'healthy',
+  const database = getDatabaseHealth();
+  const storageStatus = getUploadStorageStatus();
+  const isHealthy = database.connected;
+  res.status(isHealthy ? 200 : 503).json({
+    status: isHealthy ? 'healthy' : 'degraded',
     service: 'NeedLoop Backend API & Signalling Server',
-    timestamp: new Date().toISOString()
+    timestamp: new Date().toISOString(),
+    database,
+    storage: storageStatus
   });
 });
 
@@ -292,6 +336,13 @@ async function start() {
     }
   }
 
+  if (isProductionEnv() && allowedOrigins.length === 0) {
+    console.warn('⚠️ Production CORS: Neither CLIENT_URL nor ALLOWED_ORIGINS is configured; cross-origin browser requests will be rejected.');
+  }
+  if (isProductionEnv() && !isCloudinaryConfigured()) {
+    console.warn('⚠️ Production Storage: Cloudinary credentials are not set; POST /api/upload will reject uploads with 503.');
+  }
+
   server.listen(PORT, () => {
     console.log(`🚀 NeedLoop Server listening on http://localhost:${PORT}`);
     console.log(`📡 Socket.IO Real-time & WebRTC Signalling active on port ${PORT}`);
@@ -312,9 +363,7 @@ async function start() {
     try {
       await new Promise((resolve) => io.close(() => resolve()));
       await new Promise((resolve) => server.close(() => resolve()));
-      if (isMongoConnected && mongoose.connection.readyState !== 0) {
-        await mongoose.connection.close();
-      }
+      await closeDatabase();
       clearTimeout(forceTimer);
       process.exit(0);
     } catch (shutdownErr) {
